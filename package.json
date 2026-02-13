@@ -1,0 +1,30 @@
+{
+  "name": "my_practices",
+  "version": "1.0.0",
+  "description": "Proyecto de automatización de pruebas con Playwright",
+  "main": "index.js",
+  "type": "commonjs",
+  "scripts": {
+    "test": "npx playwright test",
+    "test:auth": "npx playwright test tests/auth/auth.spec.ts",
+    "test:auth:headed": "npx playwright test tests/auth/auth.spec.ts --headed",
+    "test:auth:ui": "npx playwright test tests/auth/auth.spec.ts --ui",
+    "test:ui": "npx playwright test --ui",
+    "test:debug": "npx playwright test --debug",
+    "test:report": "npx playwright show-report"
+  },
+  "keywords": [
+    "playwright",
+    "automation",
+    "testing"
+  ],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@playwright/test": "^1.58.2",
+    "@types/node": "^25.2.3"
+  },
+  "dependencies": {
+    "dotenv": "^17.3.1"
+  }
+}
