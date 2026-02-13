@@ -4,10 +4,19 @@
 1. [Filosofía General](#filosofía-general)
 2. [Estructura de Carpetas](#estructura-de-carpetas)
 3. [Responsabilidades por Carpeta](#responsabilidades-por-carpeta)
-4. [Patrones y Conceptos](#patrones-y-conceptos)
+4. [Patrones y Conceptos Utilizados](#patrones-y-conceptos-utilizados)
+   - [Patrón 1: Page Object Model (POM)](#patrón-1-page-object-model-pom)
+   - [Patrón 2: Given-When-Then (BDD)](#patrón-2-given-when-then-bdd---behavior-driven-development)
+   - [Patrón 3: Fixtures Personalizadas](#patrón-3-fixtures-personalizadas-de-playwright)
+   - [Patrón 4: Separación en Capas](#patrón-4-separación-en-capas-layered-architecture)
+   - [Patrón 5: Centralización de Configuración](#patrón-5-centralización-de-configuración-y-datos)
 5. [Guía de Uso](#guía-de-uso)
-6. [Extensión para Nuevas Funcionalidades](#extensión-para-nuevas-funcionalidades)
-7. [Ejemplos Prácticos](#ejemplos-prácticos)
+6. [Scripts de NPM y Ejecución de Tests](#scripts-de-npm-y-ejecución-de-tests)
+7. [Extensión para Nuevas Funcionalidades](#extensión-para-nuevas-funcionalidades)
+8. [Ejemplos Prácticos](#ejemplos-prácticos)
+9. [Conceptos para Dominar](#conceptos-para-poder-dominar-esta-estructura)
+10. [Anti-Patterns](#anti-patterns-lo-que-no-debes-hacer)
+11. [Glosario](#glosario-de-terminología)
 
 ---
 
@@ -258,84 +267,622 @@ test('Debe permitir login con credenciales válidas', async ({ loginSteps }) => 
 
 ---
 
-## Patrones y Conceptos
+## Patrones y Conceptos Utilizados
 
-### Patrón: Page Object Model (POM)
+Esta sección explica en detalle cada patrón utilizado en la arquitectura, por qué existen y cómo implementarlos.
 
-**Qué es:**
-Cada página de la aplicación tiene una clase asociada que encapsula sus locators y acciones.
+### Patrón 1: Page Object Model (POM)
 
-**Beneficios:**
-- Cambio de selectores en un solo lugar
-- Tests separados de los detalles técnicos
-- Reutilización de código
+#### Qué es y Por qué lo usamos
 
-**Estructura típica de un Page Object:**
+**Definición:**
+Cada página de la aplicación tiene una clase asociada que encapsula selectores (locators) y acciones específicas de esa página. Los tests nunca acceden directamente a los elementos de la UI.
+
+**Problema que resuelve:**
+Sin POM, los selectores están esparcidos por todo el código de tests:
 
 ```typescript
-export class NombrePage extends BasePage {
-  // Locators privados
-  private get elemento1() {
-    return this.page.getByRole(...);
+// INCORRECTO: Sin POM - Selectores en tests
+test('Login', async ({ page }) => {
+  await page.goto('/login');
+  await page.locator('input#username').fill('user');      // Selector duplicado
+  await page.locator('input#password').fill('pass');      // Selector duplicado
+  await page.locator('button.login-btn').click();         // Selector duplicado
+  
+  // Si cambia el selector, hay que actualizar múltiples archivos
+});
+
+test('Validar form', async ({ page }) => {
+  await page.goto('/login');
+  const usernameField = page.locator('input#username');   // Mismo selector otra vez
+  const passwordField = page.locator('input#password');   // Mismo selector otra vez
+});
+```
+
+**Con POM:**
+```typescript
+// CORRECTO: Con POM - Selectores centralizados
+export class LoginPage extends BasePage {
+  private get usernameInput() {
+    return this.page.locator('input#username');  // Definido una sola vez
   }
 
-  // Acciones públicas
-  async accion1() {
-    // realizar acción
+  private get passwordInput() {
+    return this.page.locator('input#password');  // Definido una sola vez
   }
 
-  // Validaciones públicas
-  async expectCondicion1() {
-    // verificar algo
+  private get loginButton() {
+    return this.page.locator('button.login-btn');  // Definido una sola vez
+  }
+
+  async login(user: string, pass: string) {
+    await this.usernameInput.fill(user);
+    await this.passwordInput.fill(pass);
+    await this.loginButton.click();
+  }
+}
+
+// Usar en tests
+test('Login', async ({ page }) => {
+  const loginPage = new LoginPage(page);
+  await loginPage.login('user', 'pass');
+});
+
+test('Validar form', async ({ page }) => {
+  const loginPage = new LoginPage(page);
+  const usernameField = loginPage.usernameInput;  // Reutilizado
+});
+```
+
+#### Estructura de un Page Object
+
+```typescript
+import { Page, expect } from '@playwright/test';
+import { BasePage } from '../../core/BasePage';
+
+export class LoginPage extends BasePage {
+  // ====== SECCIÓN 1: LOCATORS PRIVADOS ======
+  // Todos privados para que solo la clase pueda usarlos
+  private get usernameInput() {
+    return this.page.getByLabel('Username');
+  }
+
+  private get passwordInput() {
+    return this.page.getByLabel('Password');
+  }
+
+  private get loginButton() {
+    return this.page.getByRole('button', { name: /login/i });
+  }
+
+  private get errorBanner() {
+    return this.page.locator('#error-message');
+  }
+
+  // ====== SECCIÓN 2: MÉTODOS DE NAVEGACIÓN ======
+  // Para ir a una página específica
+  async navigate() {
+    await this.page.goto('/login');
+  }
+
+  // ====== SECCIÓN 3: MÉTODOS DE ACCIÓN ======
+  // Lo que el usuario hace (rellenar, clickear, etc)
+  async login(username: string, password: string) {
+    await this.usernameInput.fill(username);
+    await this.passwordInput.fill(password);
+    await this.loginButton.click();
+  }
+
+  async enterUsername(username: string) {
+    await this.usernameInput.fill(username);
+  }
+
+  async enterPassword(password: string) {
+    await this.passwordInput.fill(password);
+  }
+
+  async clickLogin() {
+    await this.loginButton.click();
+  }
+
+  // ====== SECCIÓN 4: MÉTODOS DE VALIDACIÓN ======
+  // Verificar estado (assertions)
+  async expectErrorMessage(message: string) {
+    await expect(this.errorBanner).toContainText(message);
+  }
+
+  async expectLoginButtonEnabled() {
+    await expect(this.loginButton).toBeEnabled();
+  }
+
+  async expectUsernameFieldFocused() {
+    await expect(this.usernameInput).toBeFocused();
   }
 }
 ```
 
+#### Beneficios de POM
+
+| Beneficio | Antes (Sin POM) | Después (Con POM) |
+|---|---|---|
+| Cambio de selector | Buscar y reemplazar en 10 archivos | Cambiar 1 línea en LoginPage |
+| Legibilidad | Código técnico y complejo | Lectura clara del flujo |
+| Reutilización | Copiar/pegar código | Una línea `loginPage.login()` |
+| Mantenimiento | Actualizar múltiples tests | Mantener una clase |
+| Testabilidad | Acoplado a UI | Independiente de UI |
+
 ---
 
-### Patrón: Given-When-Then (BDD)
+### Patrón 2: Given-When-Then (BDD - Behavior Driven Development)
 
-**Qué es:**
-Estructura de tests que describe comportamiento en lenguaje natural.
+#### Qué es y Por qué lo usamos
 
-**Estructura:**
-- **Given** - Estado inicial (precondiciones)
-- **When** - Acción que realiza el usuario
-- **Then** - Resultado esperado (validaciones)
+**Definición:**
+Estructura que divide tests en tres partes: condiciones previas (Given), acciones (When), y resultados esperados (Then). Escrito en lenguaje cercano al negocio.
 
-**Ejemplo:**
+**Beneficio:**
+Tests legibles por **cualquiera** del equipo (QA, Product Owner, Developer).
+
+#### Estructura BDD
+
+```
+Given:  Precondición o estado inicial
+   |
+   v
+When:   Acción que realiza el usuario
+   |
+   v
+Then:   Resultado o validación esperada
+```
+
+**Ejemplo Real:**
+
 ```
 Given: Usuario está en la página de login
-When: Usuario ingresa credenciales y hace clic en login
-Then: Usuario debe ver mensaje de éxito
+When:  Usuario ingresa email "juan@example.com" y contraseña "password123"
+And:   Usuario hace clic en botón Login
+Then:  Usuario debe ver mensaje "Login exitoso"
+And:   Usuario debe ser redirigido a /dashboard
+```
+
+#### Implementación en Steps
+
+```typescript
+import { LoginPage } from '../pages/LoginPage';
+import { logger } from '../../utils/logger';
+
+export class LoginSteps {
+  constructor(private loginPage: LoginPage) {}
+
+  // ====== GIVEN: Precondiciones ======
+  async givenUserIsOnLoginPage() {
+    logger.step('Given: Usuario está en página de login');
+    await this.loginPage.navigate();
+    await expect(this.loginPage.usernameInput).toBeVisible();
+    logger.success('Precondición lista: usuario en login page');
+  }
+
+  async givenUserHasValidCredentials() {
+    logger.step('Given: Usuario tiene credenciales válidas guardadas');
+    // Podrías cargar credenciales de fixture o base de datos
+    logger.success('Credenciales válidas disponibles');
+  }
+
+  // ====== WHEN: Acciones ======
+  async whenUserLogsInWith(username: string, password: string) {
+    logger.step(`When: Usuario intenta login con ${username}`);
+    await this.loginPage.login(username, password);
+    logger.success('Credenciales enviadas');
+  }
+
+  async whenUserClicksForgotPassword() {
+    logger.step('When: Usuario hace clic en "Olvidé la contraseña"');
+    await this.loginPage.clickForgotPassword();
+    logger.success('Navegó a reset password');
+  }
+
+  // ====== THEN: Validaciones ======
+  async thenUserShouldBeOnDashboard() {
+    logger.step('Then: Usuario debe estar en dashboard');
+    await expect(this.page).toHaveURL(/\/dashboard/);
+    logger.success('Validado: Usuario en dashboard');
+  }
+
+  async thenUserShouldSeeErrorMessage(expectedMessage: string) {
+    logger.step(`Then: Usuario debe ver "${expectedMessage}"`);
+    await this.loginPage.expectErrorMessage(expectedMessage);
+    logger.success('Validado: Mensaje de error visible');
+  }
+
+  async thenLoginButtonShouldBeDisabled() {
+    logger.step('Then: Botón login debe estar deshabilitado');
+    await expect(this.loginPage.loginButton).toBeDisabled();
+    logger.success('Validado: Botón deshabilitado');
+  }
+}
+```
+
+#### Cómo se ve en Tests
+
+```typescript
+import { test } from '../fixtures/auth.fixture';
+import { validCredentials, invalidCredentials } from './fixtures/loginData';
+
+test('Happy Path: Login exitoso con credenciales válidas', async ({ loginSteps }) => {
+  // GIVEN: Precondición
+  await loginSteps.givenUserIsOnLoginPage();
+
+  // WHEN: Acción del usuario
+  await loginSteps.whenUserLogsInWith(validCredentials.username, validCredentials.password);
+
+  // THEN: Validaciones (resultados esperados)
+  await loginSteps.thenUserShouldBeOnDashboard();
+  await loginSteps.thenUserShouldSeeSuccessMessage('Welcome back!');
+});
+
+test('Negative Test: Login falla con credenciales inválidas', async ({ loginSteps }) => {
+  await loginSteps.givenUserIsOnLoginPage();
+  await loginSteps.whenUserLogsInWith(invalidCredentials.username, invalidCredentials.password);
+  await loginSteps.thenUserShouldSeeErrorMessage('Invalid credentials');
+});
+
+test('Form Validation: No envía si campos están vacíos', async ({ loginSteps }) => {
+  await loginSteps.givenUserIsOnLoginPage();
+  await loginSteps.thenLoginButtonShouldBeDisabled();  // Then sin When
+});
+```
+
+#### Ventajas de BDD
+
+| Ventaja | Valor |
+|---|---|
+| Legibilidad | Product Owner puede leer y entender |
+| Documentación viva | Tests son documentación ejecutable |
+| Comunicación | Alinea dev, QA y business |
+| Mantenibilidad | Estructura clara y consistente |
+| Debugging | Sabe exactamente qué paso falló |
+
+---
+
+### Patrón 3: Fixtures Personalizadas de Playwright
+
+#### Qué es y Por qué lo usamos
+
+**Definición:**
+Sistema de inyección de dependencias de Playwright. Proporciona automáticamente instancias de objetos (PageObjects, Steps, datos) a los tests sin que tengas que instanciarlos.
+
+**Problema sin Fixtures:**
+
+```typescript
+// INCORRECTO: Instanciación manual en cada test
+test('Login 1', async ({ page }) => {
+  const loginPage = new LoginPage(page);
+  const loginSteps = new LoginSteps(loginPage);
+  const loginData = {...};
+  
+  await loginSteps.givenUserIsOnLoginPage();
+});
+
+test('Login 2', async ({ page }) => {
+  const loginPage = new LoginPage(page);        // Repetición
+  const loginSteps = new LoginSteps(loginPage); // Repetición
+  const loginData = {...};                      // Repetición
+  
+  await loginSteps.givenUserIsOnLoginPage();
+});
+
+test('Logout', async ({ page }) => {
+  const loginPage = new LoginPage(page);        // Repetición
+  const loginSteps = new LoginSteps(loginPage); // Repetición
+  
+  await loginSteps.whenUserLogsOut();
+});
+```
+
+#### Con Fixtures
+
+```typescript
+// Definir fixture UNA SOLA VEZ
+import { test as base } from '@playwright/test';
+import { LoginPage } from '../auth/pages/LoginPage';
+import { LoginSteps } from '../auth/steps/loginSteps';
+import { validCredentials } from '../auth/fixtures/loginData';
+
+type AuthFixtures = {
+  loginPage: LoginPage;
+  loginSteps: LoginSteps;
+  credentials: typeof validCredentials;
+};
+
+export const test = base.extend<AuthFixtures>({
+  /**
+   * Fixture: loginPage
+   * Crea una instancia de LoginPage y la proporciona a los tests
+   */
+  loginPage: async ({ page }, use) => {
+    // SETUP: Preparación
+    const loginPage = new LoginPage(page);
+    
+    // USE: El fixture está disponible en el test
+    await use(loginPage);
+    
+    // TEARDOWN: Limpieza (opcional)
+    // Aquí podrías limpiar datos, cerrar sesiones, etc
+  },
+
+  /**
+   * Fixture: loginSteps
+   * Depende de loginPage (composición de fixtures)
+   */
+  loginSteps: async ({ loginPage }, use) => {
+    // SETUP
+    const steps = new LoginSteps(loginPage);
+    
+    // USE
+    await use(steps);
+    
+    // TEARDOWN
+  },
+
+  /**
+   * Fixture: credentials
+   * Proporciona datos de prueba
+   */
+  credentials: async ({}, use) => {
+    // No necesita setup, solo expone los datos
+    await use(validCredentials);
+  },
+});
+
+export { expect } from '@playwright/test';
+```
+
+#### Usarlo es Automático
+
+```typescript
+// Los fixtures se inyectan automáticamente en los parámetros
+import { test } from '../fixtures/auth.fixture';
+
+test('Login 1', async ({ loginSteps, credentials }) => {
+  // loginSteps y credentials están automáticamente disponibles
+  await loginSteps.givenUserIsOnLoginPage();
+  await loginSteps.whenUserLogsInWith(credentials.username, credentials.password);
+});
+
+test('Login 2', async ({ loginSteps, credentials }) => {
+  // No necesitas instanciar nada
+  await loginSteps.givenUserIsOnLoginPage();
+});
+
+test('Logout', async ({ loginPage }) => {
+  // Acceso automático a loginPage
+  await loginPage.navigate();
+});
+```
+
+#### Ciclo de vida de un Fixture
+
+```
+TEST 1          TEST 2          TEST 3
+|               |               |
+v               v               v
+SETUP        -> SETUP        -> SETUP
+(página nueva)  (página nueva)  (página nueva)
+|               |               |
+v               v               v
+USE (test)   -> USE (test)   -> USE (test)
+|               |               |
+v               v               v
+TEARDOWN     -> TEARDOWN     -> TEARDOWN
+(cleanup)       (cleanup)       (cleanup)
+|               |               |
+v               v               v
+```
+
+**Importancia:** Cada test obtiene una instancia NUEVA y limpia. Esto evita que tests se afecten entre sí.
+
+#### Composición de Fixtures
+
+Fixtures pueden depender de otros fixtures:
+
+```typescript
+export const test = base.extend<Fixtures>({
+  // Fixture 1: Independiente
+  loginPage: async ({ page }, use) => {
+    const loginPage = new LoginPage(page);
+    await use(loginPage);
+  },
+
+  // Fixture 2: Depende de Fixture 1
+  loginSteps: async ({ loginPage }, use) => {
+    const steps = new LoginSteps(loginPage);  // Usa loginPage
+    await use(steps);
+  },
+
+  // Fixture 3: Depende de Fixture 2 y agrega más
+  authenticatedPage: async ({ loginSteps, page }, use) => {
+    // Setup: Login automático
+    await loginSteps.givenUserIsOnLoginPage();
+    await loginSteps.whenUserLogsInWith('user', 'pass');
+    
+    // Ahora el test tiene una página con usuario autenticado
+    await use(page);
+  },
+});
+
+// Uso
+test('Solo para usuarios autenticados', async ({ authenticatedPage }) => {
+  // authenticatedPage viene listo con usuario logueado
+  await authenticatedPage.goto('/dashboard');
+  // ...
+});
 ```
 
 ---
 
-### Patrón: Fixtures de Playwright
+### Patrón 4: Separación en Capas (Layered Architecture)
 
-**Qué es:**
-Inyección de dependencias para tests. Playwright provee fixtures que se llaman automáticamente.
+#### Qué es
 
-**Cómo funcionan:**
+La aplicación de testing se divide en capas independientes, cada una con responsabilidad específica:
+
+```
+┌─────────────── CAPA 1: TESTS ──────────────┐
+│  *.spec.ts - Orquestación de alto nivel    │
+│                                             │
+│  test('Scenario', async ({ loginSteps }) {│
+│    await loginSteps.given...()            │
+│    await loginSteps.when...()             │
+│    await loginSteps.then...()             │
+│  })                                        │
+└────────────────────┬─────────────────────┘
+                     │ Llama a
+                     v
+┌─────────────── CAPA 2: STEPS ──────────────┐
+│  Steps.ts - Traducción de negocio         │
+│                                            │
+│  async givenUserIsOnLoginPage() {         │
+│    await this.loginPage.navigate()        │
+│  }                                         │
+└────────────────────┬─────────────────────┘
+                     │ Usa
+                     v
+┌───── CAPA 3: PAGE OBJECTS ─────┐
+│  LoginPage.ts - Interfaz UI    │
+│                                │
+│  async login(user, pass) {     │
+│    await this.usernameInput    │
+│      .fill(user)               │
+│  }                             │
+└────────────────┬──────────────┘
+                 │ Extiende
+                 v
+┌───── CAPA 4: BASE PAGE ────┐
+│  BasePage.ts               │
+│  - takeScreenshot()        │
+│  - waitForElement()        │
+│  - getCurrentUrl()         │
+└────────────────┬──────────┘
+                 │ Usa
+                 v
+┌─ CAPA 5: PLAYWRIGHT API ────┐
+│  page, expect, locators     │
+│  - goto, fill, click        │
+│  - expect assertions        │
+└────────────────────────────┘
+```
+
+#### Reglas de Comunicación entre Capas
+
+```
+Dirección válida (hacia abajo):
+Tests → Steps → Pages → BasePage → Playwright
+
+Dirección inválida (hacia arriba o lateral):
+Tests → Page Objects (NUNCA, siempre via Steps)
+Steps → Playwright (NUNCA, siempre via Page Objects)
+Page Objects → Steps (NUNCA, separación unidireccional)
+```
+
+#### Ejemplo de Violación
 
 ```typescript
-export const test = base.extend<AuthFixtures>({
-  loginPage: async ({ page }, use) => {
-    // Setup: crear la instancia
-    const loginPage = new LoginPage(page);
-    // Usar en test
-    await use(loginPage);
-    // Teardown (opcional): limpiar
-  },
+// ❌ INCORRECTO: Test accede directamente a Page Object
+test('Login', async ({ page, loginPage }) => {
+  await loginPage.navigate();
+  await page.locator('#username').fill('user');  // Violación: acceso directo a UI
+});
+
+// ✅ CORRECTO: Test usa Steps
+test('Login', async ({ loginSteps }) => {
+  await loginSteps.givenUserIsOnLoginPage();
+  await loginSteps.whenUserLogsInWith('user', 'pass');
 });
 ```
 
-En el test:
+---
+
+### Patrón 5: Centralización de Configuración y Datos
+
+#### Configuration Manager
+
 ```typescript
-test('ejemplo', async ({ loginPage }) => {
-  // loginPage está disponible automáticamente
-});
+// tests/config/appConfig.ts
+export const appConfig = {
+  // URLs
+  baseUrl: process.env.BASE_URL || 'http://localhost:3000',
+  
+  // Credenciales (nunca en código, usar .env)
+  credentials: {
+    admin: {
+      username: process.env.ADMIN_USERNAME!,
+      password: process.env.ADMIN_PASSWORD!,
+    },
+  },
+  
+  // Timeouts
+  timeouts: {
+    short: 5000,
+    medium: 10000,
+    long: 30000,
+  },
+  
+  // Rutas
+  pages: {
+    login: '/login',
+    dashboard: '/dashboard',
+    secure: '/secure',
+  },
+};
+```
+
+**Uso:**
+```typescript
+import { appConfig } from '../../config/appConfig';
+
+await page.goto(appConfig.pages.login);
+await loginSteps.whenUserLogsInWith(
+  appConfig.credentials.admin.username,
+  appConfig.credentials.admin.password
+);
+```
+
+**Beneficios:**
+- Un solo lugar para cambiar URLs o credenciales
+- Fácil cambiar entre dev, staging, production
+- Seguridad: no hardcodear datos sensibles
+
+#### Test Data Fixtures
+
+```typescript
+// tests/auth/fixtures/loginData.ts
+export const validCredentials = {
+  username: process.env.USER_NAME!,
+  password: process.env.PASSWORD!,
+};
+
+export const invalidCredentials = {
+  username: 'usuario_invalido',
+  password: 'password_incorrecto',
+};
+
+export const testUsers = [
+  { username: 'admin', password: 'admin123', role: 'admin' },
+  { username: 'user', password: 'user123', role: 'user' },
+  { username: 'guest', password: 'guest123', role: 'guest' },
+];
+```
+
+**Uso:**
+```typescript
+import { testUsers } from './fixtures/loginData';
+
+for (const user of testUsers) {
+  test(`Login with ${user.role}`, async ({ loginSteps }) => {
+    await loginSteps.whenUserLogsInWith(user.username, user.password);
+    // ...
+  });
+}
 ```
 
 ---
@@ -493,6 +1040,377 @@ test('Debe permitir registro de nuevo usuario', async ({ registroSteps }) => {
   await registroSteps.whenUserRegistersWithData(validRegistroData.nombre, validRegistroData.email);
   await registroSteps.thenUserShouldSeeSuccessMessage(registroMessages.success);
 });
+```
+
+---
+
+## Scripts de NPM y Ejecución de Tests
+
+Esta sección describe todos los scripts configurados en `package.json` y cómo usarlos para ejecutar tests de diferentes formas.
+
+### Resumen de Scripts Disponibles
+
+```json
+{
+  "test": "npx playwright test",
+  "test:auth": "npx playwright test tests/auth/auth.spec.ts",
+  "test:auth:headed": "npx playwright test tests/auth/auth.spec.ts --headed",
+  "test:auth:ui": "npx playwright test tests/auth/auth.spec.ts --ui",
+  "test:ui": "npx playwright test --ui",
+  "test:debug": "npx playwright test --debug",
+  "test:report": "npx playwright show-report"
+}
+```
+
+### Descripción Detallada de Cada Script
+
+#### 1. `npm run test` - Ejecución Completa
+
+**Comando:** `npx playwright test`
+
+**Qué hace:**
+- Ejecuta TODOS los tests del proyecto
+- Corre en modo headless (sin navegador visible)
+- Ejecuta en paralelo (múltiples navegadores simultáneamente)
+- Genera reporte HTML automáticamente
+
+**Cuándo usarlo:**
+- En CI/CD (Integración Continua)
+- Validación final antes de mergear código
+- Ejecución completa en local
+
+**Ejemplo:**
+```bash
+npm run test
+```
+
+**Salida esperada:**
+```
+Running 2 tests using 1 worker
+
+auth/auth.spec.ts (2 tests)
+  Debe permitir el acceso con credenciales válidas
+  Debe denegar el acceso con credenciales inválidas
+
+2 passed in 5s
+```
+
+---
+
+#### 2. `npm run test:auth` - Pruebas de un Módulo Específico
+
+**Comando:** `npx playwright test tests/auth/auth.spec.ts`
+
+**Qué hace:**
+- Ejecuta SOLO los tests del archivo `auth.spec.ts`
+- Modo headless
+- Rápido para debugging de un módulo específico
+
+**Cuándo usarlo:**
+- Trabajando en el módulo de autenticación
+- Después de cambios en LoginPage o LoginSteps
+- Validación rápida sin ejecutar todos los tests
+
+**Ejemplo:**
+```bash
+npm run test:auth
+```
+
+**Salida esperada:**
+```
+Running 2 tests using 1 worker
+
+auth/auth.spec.ts (2 tests)
+  Debe permitir el acceso con credenciales válidas
+  Debe denegar el acceso con credenciales inválidas
+
+2 passed in 5s
+```
+
+---
+
+#### 3. `npm run test:auth:headed` - Modo Headed (Ver Navegador)
+
+**Comando:** `npx playwright test tests/auth/auth.spec.ts --headed`
+
+**Qué hace:**
+- Ejecuta tests del archivo específico
+- Abre navegador visible para observar cada paso
+- Slowmo automático (ralentiza ejecución para ver mejor)
+
+**Cuándo usarlo:**
+- Debugging visual
+- Entender qué está haciendo el test
+- Verificar comportamiento en tiempo real
+- Encontrar problemas de selectores
+
+**Ejemplo:**
+```bash
+npm run test:auth:headed
+```
+
+**Lo que ves:**
+- Navegador Chrome abierto
+- Cada paso del test se ejecuta lentamente
+- Puedes ver exactamente dónde hace clic, qué rellena, etc.
+
+**Tips:**
+- Puedes pausar el test presionando espacio
+- Usa devtools del navegador (F12) mientras se ejecuta
+- Perfecto para entender flujos complejos
+
+---
+
+#### 4. `npm run test:auth:ui` - Modo UI Interactivo
+
+**Comando:** `npx playwright test tests/auth/auth.spec.ts --ui`
+
+**Qué hace:**
+- Interfaz gráfica interactiva
+- Navega a través de tests con controles visuales
+- Muestra timeline de ejecución
+- Permite inspeccionar cada paso
+
+**Cuándo usarlo:**
+- Debugging avanzado
+- Entender exactamente qué pasó en cada step
+- Inspeccionar elementos HTML
+- Replayar tests
+
+**Ejemplo:**
+```bash
+npm run test:auth:ui
+```
+
+**Características:**
+- Panel izquierdo: Lista de tests
+- Panel central: Navegador mostrando página
+- Panel derecho: Información de ejecución
+- Timeline inferior: Cada acción del test
+- Puedes hacer hover sobre acciones para ver detalles
+
+---
+
+#### 5. `npm run test:ui` - Modo UI para TODOS los Tests
+
+**Comando:** `npx playwright test --ui`
+
+**Qué hace:**
+- Interfaz gráfica interactiva para TODOS los tests
+- Mismo que `test:auth:ui` pero incluye toda la suite
+
+**Cuándo usarlo:**
+- Exploración general del proyecto
+- Picking de tests para ejecutar
+- Debugging general
+
+**Ejemplo:**
+```bash
+npm run test:ui
+```
+
+**Diferencia con test:auth:ui:**
+- Muestra todos los tests (.spec.ts) del proyecto
+- Permite seleccionar qué tests ejecutar
+
+---
+
+#### 6. `npm run test:debug` - Modo Debug
+
+**Comando:** `npx playwright test --debug`
+
+**Qué hace:**
+- Abre Playwright Inspector
+- Pausa en cada línea
+- Permite ejecutar paso a paso (step by step)
+- Ver valores de variables
+
+**Cuándo usarlo:**
+- Debugging profundo
+- Encontrar bugs complejos
+- Entender flujos intrincados línea por línea
+- Inspeccionar state de variables
+
+**Ejemplo:**
+```bash
+npm run test:debug
+```
+
+**Lo que ves:**
+- Ventana de Playwright Inspector con código
+- Navegador con test ejecutándose
+- Botones de control: Next, Step Into, Step Out, Resume
+- Console panel para ejecutar JS
+
+**Controls:**
+- Siguiente paso (flecha derecha)
+- Entrar en función (bajar)
+- Salir de función (arriba)
+- Continuar ejecución (play)
+
+---
+
+#### 7. `npm run test:report` - Ver Reporte de Tests
+
+**Comando:** `npx playwright show-report`
+
+**Qué hace:**
+- Abre el reporte HTML generado automáticamente
+- Muestra resultados de última ejecución
+- Incluye screenshots y videos (si los tests fallaron)
+
+**Cuándo usarlo:**
+- Revisar qué tests pasaron/fallaron
+- Ver trazas de ejecución
+- Entender por qué falló un test
+- Compartir resultados en el equipo
+
+**Ejemplo:**
+```bash
+npm run test:report
+```
+
+**Elementos del reporte:**
+- Resumen: Cuántos pasaron/fallaron
+- Lista de tests: Estado de cada uno
+- Duración: Cuánto tardó cada test
+- Screenshots: Si hubo fallos
+- Videos: Grabación del test fallido
+- Trazas: Detalles técnicos de ejecución
+
+---
+
+### Guía Rápida: Qué Script Usar en Cada Situación
+
+| Situación | Script | Razón |
+|---|---|---|
+| Desarrollo local, viendo navegador | `npm run test:auth:headed` | Ves todo lo que pasa |
+| Debugging interactivo con UI | `npm run test:auth:ui` | Mejor herramientas de debugging |
+| Debugging línea por línea | `npm run test:debug` | Ver estado de variables |
+| Ejecución rápida (sin ver) | `npm run test:auth` | Más rápido, modo headless |
+| Pre-commit (validar código) | `npm run test` | Ejecuta todo, valida integridad |
+| CI/CD pipeline | `npm run test` | Automatización completa |
+| Entender qué failó después | `npm run test:report` | Ver detalles del fallo |
+| Agregar nuevo test | `npm run test:auth:headed` | Viendo navegador |
+| Cambio en selectores | `npm run test:auth:ui` | Inspecciona elementos |
+
+---
+
+### Ejecutar Tests para Diferentes Módulos
+
+El proyecto está estructurado por módulos. Para ejecutar tests de cada módulo:
+
+**Módulo de Autenticación:**
+```bash
+npm run test:auth           # Headless
+npm run test:auth:headed    # Con navegador visible
+npm run test:auth:ui        # Interfaz interactiva
+```
+
+**Usando con otros módulos (cuando existan):**
+
+Para crear comando similar para otro módulo, agrega a `package.json`:
+
+```json
+{
+  "scripts": {
+    "test:busqueda": "npx playwright test tests/busqueda/search.spec.ts",
+    "test:busqueda:headed": "npx playwright test tests/busqueda/search.spec.ts --headed",
+    "test:busqueda:ui": "npx playwright test tests/busqueda/search.spec.ts --ui"
+  }
+}
+```
+
+---
+
+### Opciones Adicionales de Playwright CLI
+
+Puedes combinar scripts con flags adicionales:
+
+**Ejecutar específico test dentro de un archivo:**
+```bash
+npx playwright test tests/auth/auth.spec.ts -g "Debe permitir"
+```
+
+**Ejecutar con un navegador específico:**
+```bash
+npx playwright test --project=chrome
+npx playwright test --project=firefox
+npx playwright test --project=webkit
+```
+
+**Ejecutar una sola vez (sin reintento):**
+```bash
+npx playwright test --no-retries
+```
+
+**Ver más detalles (verbose):**
+```bash
+npx playwright test --verbose
+```
+
+**Actualizar snapshots:**
+```bash
+npx playwright test --update-snapshots
+```
+
+---
+
+### Configuración: playwright.config.ts
+
+El archivo `playwright.config.ts` define el comportamiento global:
+
+```typescript
+export default defineConfig({
+  testDir: './tests',                    // Dónde busca tests
+  fullyParallel: true,                   // Ejecuta en paralelo
+  forbidOnly: !!process.env.CI,          // En CI, no permite .only
+  retries: process.env.CI ? 2 : 0,       // En CI, reintentos
+  workers: process.env.CI ? 1 : undefined,
+  reporter: 'html',                      // Reporte HTML
+  use: {
+    baseURL: process.env.BASE_URL,
+    trace: 'on',                         // Siempre captura trazas
+    video: 'on-first-retry',             // Video solo si falla
+    screenshot: 'only-on-failure',       // Screenshot solo si falla
+  },
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+  ],
+});
+```
+
+**Puntos clave:**
+- `testDir`: Dónde busca los archivos .spec.ts
+- `reporter`: Formato de salida (html, json, junit, etc)
+- `projects`: Navegadores en los que ejecutar
+- `trace`, `video`, `screenshot`: Para debugging
+
+---
+
+### Troubleshooting de Ejecución
+
+**Los tests no se encuentran:**
+```bash
+# Verifica que los archivos terminen en .spec.ts o .test.ts
+ls tests/auth/auth.spec.ts
+```
+
+**Tests lentos:**
+```bash
+# Ejecuta con más workers
+npx playwright test --workers=4
+```
+
+**Timeout de tests:**
+- Aumenta timeout en playwright.config.ts o en el test específico
+
+**Port ocupado en UI mode:**
+```bash
+# Especifica puerto diferente
+npx playwright test --ui --port=3001
 ```
 
 ---
